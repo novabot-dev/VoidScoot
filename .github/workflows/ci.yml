@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-and-test:
+  build-test-ipa:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,21 +15,65 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
-      - name: Show Swift version
-        run: swift --version
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Run core tests (macOS)
-        run: swift test --filter NaveeCoreTests
+      - name: Generate Xcode project
+        run: xcodegen generate
 
-      - name: Build package for iOS Simulator (no signing)
+      - name: Show Swift/Xcode versions
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Run tests (iOS Simulator)
         run: |
           xcodebuild \
-            -scheme NaveeCompanion-Package \
+            -project VoidScoot.xcodeproj \
+            -scheme VoidScoot \
             -destination 'platform=iOS Simulator,name=iPhone 16' \
-            -sdk iphonesimulator \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            test
+
+      - name: Build unsigned iOS app (iphoneos)
+        run: |
+          xcodebuild \
+            -project VoidScoot.xcodeproj \
+            -scheme VoidScoot \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Note signing requirements
+      - name: Package unsigned IPA
         run: |
-          echo "Unsigned simulator build only. For a signed .ipa for iPhone XR, configure Apple Developer team, provisioning profile, and xcodebuild archive/export or use Xcode Cloud/fastlane."
+          set -euo pipefail
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app found"
+            find build -name '*.app' || true
+            exit 1
+          fi
+          echo "Found app: $APP_PATH"
+          mkdir -p ipa/Payload
+          cp -R "$APP_PATH" ipa/Payload/
+          (cd ipa && zip -qry ../VoidScoot-unsigned.ipa Payload)
+          ls -la VoidScoot-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoidScoot-unsigned-ipa
+          path: VoidScoot-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Signing note
+        run: |
+          echo "VoidScoot-unsigned.ipa is UNSIGNED. It will not install on iPhone XR until signed."
+          echo "Sign it with your own certificate/tool (AltStore/Sideloadly/ESign/codesign+ldid/etc.) before installing."
