@@ -40,9 +40,6 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
-    scheme:
-      testTargets:
-        - VoidScootTests
   VoidScootTests:
     type: bundle.unit-test
     platform: iOS
@@ -57,3 +54,16 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
+schemes:
+  VoidScoot:
+    build:
+      targets:
+        VoidScoot: all
+        NaveeCore: all
+    test:
+      targets:
+        - VoidScootTests
+    run:
+      config: Debug
+    archive:
+      config: Release
