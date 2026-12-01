@@ -114,29 +114,37 @@ public struct DashboardView: View {
             }
 
             ForEach(provider.currentState.estimates) { estimate in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(estimate.mode.rawValue)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundColor(.white)
-                        Text(estimate.confidenceLabel)
-                            .font(.caption2)
-                            .foregroundColor(.gray)
-                    }
-                    Spacer()
-                    Text(String(format: "%.1f km", estimate.estimatedKm))
-                        .font(.headline.monospacedDigit())
-                        .foregroundColor(estimate.mode == selectedMode ? .cyan : .white)
-                }
-                .padding(12)
-                .background(Color.white.opacity(estimate.mode == selectedMode ? 0.10 : 0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                estimateRow(estimate)
             }
         }
         .padding(14)
         .background(Color.white.opacity(0.06))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func estimateRow(_ estimate: RangeEstimate) -> some View {
+        let isSelected = estimate.mode == selectedMode
+        let valueText = String(format: "%.1f km", estimate.estimatedKm)
+        let bgOpacity = isSelected ? 0.10 : 0.04
+        let fg: Color = isSelected ? .cyan : .white
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(estimate.mode.rawValue)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(.white)
+                Text(estimate.confidenceLabel)
+                    .font(.caption2)
+                    .foregroundColor(.gray)
+            }
+            Spacer()
+            Text(valueText)
+                .font(.headline.monospacedDigit())
+                .foregroundColor(fg)
+        }
+        .padding(12)
+        .background(Color.white.opacity(bgOpacity))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
     private var weatherSection: some View {
