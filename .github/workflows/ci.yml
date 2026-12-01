@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Run core tests (macOS)
+        run: swift test --filter NaveeCoreTests
+
+      - name: Build package for iOS Simulator (no signing)
+        run: |
+          xcodebuild \
+            -scheme NaveeCompanion-Package \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -sdk iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Note signing requirements
+        run: |
+          echo "Unsigned simulator build only. For a signed .ipa for iPhone XR, configure Apple Developer team, provisioning profile, and xcodebuild archive/export or use Xcode Cloud/fastlane."
