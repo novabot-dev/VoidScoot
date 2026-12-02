@@ -31,10 +31,14 @@ jobs:
 
       - name: Run tests (iOS Simulator)
         run: |
+          set -euo pipefail
+          SIM=$(xcrun simctl list devices available 2>/dev/null | grep -oE "iPhone [A-Za-z0-9 ]+ \(" | sed 's/ ($//' | head -n 1 || true)
+          if [ -z "$SIM" ]; then SIM="iPhone 16"; fi
+          echo "Using simulator: $SIM"
           xcodebuild \
             -project VoidScoot.xcodeproj \
             -scheme VoidScoot \
-            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -destination "platform=iOS Simulator,name=$SIM" \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
