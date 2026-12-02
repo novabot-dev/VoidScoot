@@ -97,28 +97,28 @@ public final class ReadOnlyBLEClient: NSObject, ObservableObject {
     private func sendAllowedAuthAndPoll() {
         guard let p = peripheral, let c = b002Characteristic else { return }
         guard !didSendAuth else { return }
-        // ONLY cmd 02 auth frame
-        if let auth = NaveeAuth.buildAuthFrame() {
-            p.writeValue(auth, for: c, type: .withResponse)
-            appendLog("TX B002 cmd02 auth (\(auth.count) bytes)")
-            appendRaw("TX B002 cmd02", auth)
-            didSendAuth = true
-        }
-        // ONLY cmd 37 telemetry poll if required
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, let p = self.peripheral, let c = self.b002Characteristic else { return }
-            if let poll = NaveeAuth.buildTelemetryPollFrame() {
-                p.writeValue(poll, for: c, type: .withResponse)
-                self.appendLog("TX B002 cmd37 poll (\(poll.count) bytes)")
-                self.appendRaw("TX B002 cmd37", poll)
+        // Capture-confirmed (btsnoop 2026-12-02): NAVEE 55AA00 protocol on B002/B003.
+        // Init sequence observed: 55AA0030090000880004C94DBD -> 55AA003001 ack, 55AA006F05066B1088 -> 55AA006F01 ack.
+        // Keepalive: 55AA00 (3-byte) sent periodically. NO cmd32 control, NO uploadTime.
+        let initFrames = ["55AA0030090000880004C94DBD", "55AA006F05066B1088"]
+        for (i, hex) in initFrames.enumerated() {
+            let delay = Double(i) * 0.2
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, let p = self.peripheral, let c = self.b002Characteristic else { return }
+                if let data = Data(hexString: hex) {
+                    p.writeValue(data, for: c, type: .withoutResponse)
+                    self.appendLog("TX B002 init \(hex)")
+                    self.appendRaw("TX B002 init", data)
+                }
             }
         }
+        didSendAuth = true
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             guard let self, let p = self.peripheral, let c = self.b002Characteristic else { return }
-            if let poll = NaveeAuth.buildTelemetryPollFrame() {
-                p.writeValue(poll, for: c, type: .withResponse)
-                self.appendRaw("TX B002 cmd37", poll)
+            if let hb = Data(hexString: "55AA00") {
+                p.writeValue(hb, for: c, type: .withoutResponse)
+                self.appendRaw("TX B002 hb", hb)
             }
         }
     }
