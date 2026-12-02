@@ -104,7 +104,8 @@ public struct TelemetrySnapshot: Codable, Equatable {
     }
 }
 
-public struct RangeEstimate: Codable, Equatable {
+public struct RangeEstimate: Codable, Equatable, Identifiable {
+    public var id: String { mode.rawValue }
     public var mode: RideMode
     public var estimatedKm: Double
     public var confidenceLabel: String
