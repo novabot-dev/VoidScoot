@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-test-ipa:
     runs-on: macos-latest
@@ -72,6 +75,28 @@ jobs:
           name: VoidScoot-unsigned-ipa
           path: VoidScoot-unsigned.ipa
           if-no-files-found: error
+
+      - name: Create GitHub release with IPA
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          LATEST_TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          if [ -z "$LATEST_TAG" ]; then
+            NEXT_TAG="v0.1.0"
+          else
+            VERSION="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+            PATCH=$((PATCH + 1))
+            NEXT_TAG="v${MAJOR}.${MINOR}.${PATCH}"
+          fi
+          echo "Creating release $NEXT_TAG"
+          gh release create "$NEXT_TAG" VoidScoot-unsigned.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "VoidScoot $NEXT_TAG" \
+            --notes "Automated unsigned IPA build. Unsigned - sign with your own certificate before installing on iPhone." \
+            --latest
 
       - name: Signing note
         run: |
