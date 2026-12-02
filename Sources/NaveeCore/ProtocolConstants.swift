@@ -45,7 +45,7 @@ public enum NaveeProtocol {
 
     /// CONFIRMED (hardware): B001 - Read.
     public static let b001ReadUUID = "0000B001-3C17-D293-8E48-14FE2E4DA212"
-    /// CONFIRMED (hardware): B002 - Write, Write Without Response. STRICT READ-ONLY: NEVER WRITE.
+    /// CONFIRMED (hardware): B002 - Write, Write Without Response. Allowed ONLY for cmd02 auth / cmd37 poll to keep session alive. NO control cmds.
     public static let b002WriteUUID_DO_NOT_WRITE = "0000B002-3C17-D293-8E48-14FE2E4DA212"
     /// CONFIRMED (hardware): B003 - Notify (CCCD 0x2902).
     public static let b003NotifyUUID = "0000B003-3C17-D293-8E48-14FE2E4DA212"
@@ -94,6 +94,6 @@ public enum NaveeProtocol {
         .init(name: "range",      hexCharOffset: 0x2c, hexCharLength: 2, confidence: .confirmed, note: "Mapped to DTBikeBleData.range."),
     ]
 
-    /// UNKNOWN: checksum algorithm (NSString(DT) validateHex:) not reversed.
-    public static let checksumAlgorithm: String? = nil
+    /// CONFIRMED (2026-12-02): validateHex XORs all frame bytes, returns getHexByDecimal((~xor)&0xFF).
+    public static let checksumAlgorithm: String? = "xor-not-getHexByDecimal"
 }

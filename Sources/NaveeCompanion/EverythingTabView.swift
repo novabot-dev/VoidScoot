@@ -1,4 +1,4 @@
-﻿import SwiftUI
+import SwiftUI
 import NaveeCore
 
 struct EverythingTabView: View {
@@ -6,6 +6,13 @@ struct EverythingTabView: View {
     #if canImport(CoreBluetooth)
     @ObservedObject var ble: ReadOnlyBLEClient
     #endif
+
+    private var telemetry: TelemetrySnapshot {
+        #if canImport(CoreBluetooth)
+        if ble.state == .connectedReadOnly { return ble.lastTelemetry }
+        #endif
+        return provider.currentState.telemetry
+    }
 
     var body: some View {
         ScrollView {
@@ -22,18 +29,14 @@ struct EverythingTabView: View {
 
     private var metricsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("ODOMETER / MILEAGE / TRIP")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.gray)
-            Text("Values below are mock/unverified until confirmed by live BLE captures. NAVEE_REVERSE_ENGINEERING.txt marks odo/trip/total mileage offsets/scaling as UNCONFIRMED/UNKNOWN.")
-                .font(.caption2)
-                .foregroundColor(.orange)
-
-            metricRow(title: "Odometer", value: formatted(provider.currentState.telemetry.odoKm), unit: "km", confidence: "UNCONFIRMED OFFSET/SCALING")
-            metricRow(title: "Trip", value: formatted(provider.currentState.telemetry.tripKm), unit: "km", confidence: "UNCONFIRMED OFFSET/SCALING")
-            metricRow(title: "Total Mileage", value: formatted(provider.currentState.telemetry.totalMileageKm), unit: "km", confidence: "UNCONFIRMED OFFSET/SCALING")
-            metricRow(title: "Scooter Range", value: formatted(provider.currentState.telemetry.rangeKm), unit: "km", confidence: "DTBleSDK offset 0x2c (CONFIRMED field, live mapping pending)")
-            metricRow(title: "Speed", value: formatted(provider.currentState.telemetry.speedKmh), unit: "km/h", confidence: "UNCONFIRMED live BLE offset")
+            Text("ODOMETER / MILEAGE / TRIP").font(.caption.weight(.semibold)).foregroundColor(.gray)
+            Text("Unverified offsets/scaling stay at 0 until confirmed by live captures (NAVEE_REVERSE_ENGINEERING.txt).")
+                .font(.caption2).foregroundColor(.orange)
+            metricRow(title: "Odometer", value: formatted(telemetry.odoKm), unit: "km", confidence: "UNCONFIRMED OFFSET/SCALING - defaults 0")
+            metricRow(title: "Trip", value: formatted(telemetry.tripKm), unit: "km", confidence: "UNCONFIRMED OFFSET/SCALING - defaults 0")
+            metricRow(title: "Total Mileage", value: formatted(telemetry.totalMileageKm), unit: "km", confidence: "UNCONFIRMED OFFSET/SCALING - defaults 0")
+            metricRow(title: "Scooter Range", value: formatted(telemetry.rangeKm), unit: "km", confidence: "DTBleSDK 0x2c (CONFIRMED field, live mapping pending)")
+            metricRow(title: "Speed", value: formatted(telemetry.speedKmh), unit: "km/h", confidence: "UNCONFIRMED live BLE offset - defaults 0")
         }
         .padding(14)
         .background(Color.white.opacity(0.06))
@@ -46,47 +49,32 @@ struct EverythingTabView: View {
             HStack {
                 Text(title).foregroundColor(.white)
                 Spacer()
-                Text("\(value) \(unit)")
-                    .foregroundColor(.cyan)
-                    .font(.subheadline.monospacedDigit())
+                Text("\(value) \(unit)").foregroundColor(.cyan).font(.subheadline.monospacedDigit())
             }
-            Text(confidence)
-                .font(.caption2)
-                .foregroundColor(.gray)
+            Text(confidence).font(.caption2).foregroundColor(.gray)
         }
-        .padding(10)
-        .background(Color.white.opacity(0.04))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(10).background(Color.white.opacity(0.04)).clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private var bleConnectionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("BLE CONNECTION (READ-ONLY)")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.gray)
-
+            Text("BLE CONNECTION (READ-ONLY + AUTH/POLL)").font(.caption.weight(.semibold)).foregroundColor(.gray)
             #if canImport(CoreBluetooth)
             kv("State", ble.state.rawValue, valueColor: ble.state == .connectedReadOnly ? .green : .orange)
             kv("Disconnect / timeout", ble.lastDisconnectReason.isEmpty ? "--" : ble.lastDisconnectReason)
-            kv("Unauth window", "~3-4.5s (disconnect expected if unauthenticated)")
-            kv("Battery Service 180F / 2A19", ble.batteryServicePercent.map { "\($0)%" } ?? "--", valueColor: .green)
-            kv("Last telemetry source", provider.currentState.telemetry.source)
-
+            kv("Unauth window", "~3-4.5s (cmd02 auth + cmd37 poll sent to B002 only)")
+            kv("Battery Service 180F / 2A19", ble.batteryServicePercent.map { "\($0)%" } ?? "0%", valueColor: .green)
+            kv("Last telemetry source", telemetry.source)
             HStack(spacing: 10) {
                 Button(ble.state == .scanning ? "Scanning..." : "Scan / Connect NAVEE") { ble.startScan() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.cyan)
+                    .buttonStyle(.borderedProminent).tint(.cyan)
                     .disabled(ble.state == .scanning || ble.state == .connecting || ble.state == .discovering)
-                Button("Disconnect") { ble.disconnect() }
-                    .buttonStyle(.bordered)
-                    .tint(.gray)
+                Button("Disconnect") { ble.disconnect() }.buttonStyle(.bordered).tint(.gray)
             }
-            Text("Scans for \"NAVEE\" or mfg prefix 6C 01. Discovers D0FF+180F, reads B001/2A19, subscribes B003/2A19 immediately. No writes.")
-                .font(.caption2)
-                .foregroundColor(.gray)
+            Text("Discovers D0FF+180F, reads B001/2A19, subscribes B003/2A19, sends ONLY cmd02 auth/cmd37 poll to B002. No control cmds.")
+                .font(.caption2).foregroundColor(.gray)
             #else
-            Text("CoreBluetooth unavailable on this platform.")
-                .foregroundColor(.gray)
+            Text("CoreBluetooth unavailable on this platform.").foregroundColor(.gray)
             #endif
         }
         .padding(14)
@@ -97,16 +85,22 @@ struct EverythingTabView: View {
 
     private var rawFramesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("LIVE RAW HEX (READ-ONLY)")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.gray)
+            Text("LIVE RAW HEX (READ-ONLY)").font(.caption.weight(.semibold)).foregroundColor(.gray)
             #if canImport(CoreBluetooth)
-            rawBlock(title: "B001 (0000B001-3C17-D293-8E48-14FE2E4DA212) Read", value: ble.lastB001Hex)
-            rawBlock(title: "B003 (0000B003-3C17-D293-8E48-14FE2E4DA212) Notify", value: ble.lastB003Hex)
-            rawBlock(title: "Battery 2A19 (00002A19-...)", value: ble.batteryServicePercent.map { String(format: "%02X", $0) } ?? "--")
+            rawBlock(title: "B001 (0000B001...) Read", value: ble.lastB001Hex)
+            rawBlock(title: "B003 (0000B003...) Notify", value: ble.lastB003Hex)
+            rawBlock(title: "Battery 2A19", value: ble.batteryServicePercent.map { String(format: "%02X", $0) } ?? "--")
+            Text("Recent frames/log").font(.caption2).foregroundColor(.gray)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(ble.rawHexLog.suffix(30).enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.system(size: 10, weight: .regular, design: .monospaced)).foregroundColor(.white)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }.frame(maxHeight: 180)
             #else
-            Text("No BLE data on this platform.")
-                .foregroundColor(.gray)
+            Text("No BLE data on this platform.").foregroundColor(.gray)
             #endif
         }
         .padding(14)
@@ -117,28 +111,18 @@ struct EverythingTabView: View {
 
     private func rawBlock(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption2)
-                .foregroundColor(.gray)
-            Text(value)
-                .font(.caption.monospaced())
-                .foregroundColor(.white)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(Color.white.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            Text(title).font(.caption2).foregroundColor(.gray)
+            Text(value).font(.caption.monospaced()).foregroundColor(.white).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                .background(Color.white.opacity(0.04)).clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }
 
     private var safetySection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("SAFETY / SCOPE")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.gray)
-            Text("Strict read-only: no writeValue calls, B002 never written. No lock/light/mode/unit commands. No MPH/KMH toggle. Unconfirmed offsets/scaling are labeled, not faked.")
-                .font(.caption2)
-                .foregroundColor(.gray)
+            Text("SAFETY / SCOPE").font(.caption.weight(.semibold)).foregroundColor(.gray)
+            Text("Strict: no cmd32 lock/light/unit, no uploadTimeCMD, no MPH/KMH toggle. B002 writes limited to cmd02 auth and cmd37 poll only. Unverified fields default to 0.")
+                .font(.caption2).foregroundColor(.gray)
         }
         .padding(14)
         .background(Color.white.opacity(0.06))
@@ -154,8 +138,5 @@ struct EverythingTabView: View {
         }
     }
 
-    private func formatted(_ value: Double?) -> String {
-        guard let value else { return "--" }
-        return String(format: "%.1f", value)
-    }
+    private func formatted(_ value: Double?) -> String { String(format: "%.1f", value ?? 0) }
 }

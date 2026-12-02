@@ -1,12 +1,12 @@
-﻿import Foundation
+import Foundation
 import Combine
 
 #if canImport(CoreBluetooth)
 import CoreBluetooth
 
-/// READ-ONLY BLE client (strict).
-/// - NEVER writes to any characteristic (no B002 writes, no control commands).
-/// - Scans for "NAVEE" name or manufacturer data prefix 6C 01.
+/// BLE client for VoidScoot.
+/// Strict: NO scooter control commands (cmd 32 lock/light/unit, uploadTimeCMD).
+/// Allowed writes ONLY: cmd 02 auth frame and cmd 37 telemetry poll to B002, to keep connection alive.
 public final class ReadOnlyBLEClient: NSObject, ObservableObject {
     public enum ConnectionState: String {
         case idle = "idle"
@@ -19,17 +19,20 @@ public final class ReadOnlyBLEClient: NSObject, ObservableObject {
     }
 
     @Published public private(set) var state: ConnectionState = .idle
-    @Published public private(set) var lastTelemetry: TelemetrySnapshot = .init(source: "ble")
+    @Published public private(set) var lastTelemetry: TelemetrySnapshot = .zero(source: "ble-disconnected")
     @Published public private(set) var log: [String] = []
     @Published public private(set) var lastDisconnectReason: String = ""
     @Published public private(set) var lastB001Hex: String = "--"
     @Published public private(set) var lastB003Hex: String = "--"
     @Published public private(set) var batteryServicePercent: Int? = nil
-    @Published public private(set) var b001NotifiedHex: String = "--"
+    @Published public private(set) var rawHexLog: [String] = []
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
+    private var b002Characteristic: CBCharacteristic?
     private let decoder = TelemetryDecoder()
+    private var didSendAuth = false
+    private var pollTimer: Timer?
 
     public override init() {
         super.init()
@@ -43,8 +46,8 @@ public final class ReadOnlyBLEClient: NSObject, ObservableObject {
             return
         }
         state = .scanning
+        lastDisconnectReason = ""
         appendLog("Scanning (read-only) for NAVEE / manufacturer 6C01...")
-        // Scan broadly then filter by name/manufacturer data in didDiscover.
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
@@ -54,6 +57,7 @@ public final class ReadOnlyBLEClient: NSObject, ObservableObject {
     }
 
     public func disconnect() {
+        pollTimer?.invalidate(); pollTimer = nil
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
     }
 
@@ -63,31 +67,10 @@ public final class ReadOnlyBLEClient: NSObject, ObservableObject {
         if log.count > 200 { log.removeFirst(log.count - 200) }
     }
 
-    private func hexString(from data: Data) -> String {
-        data.map { String(format: "%02X", $0) }.joined(separator: " ")
-    }
-
-    private func handleIncomingVendorData(_ data: Data, characteristicUUID: String) {
-        let hex = hexString(from: data)
-        if characteristicUUID.uppercased().contains("B001") {
-            lastB001Hex = hex
-        } else if characteristicUUID.uppercased().contains("B003") {
-            lastB003Hex = hex
-            b001NotifiedHex = hex // surface B003 notify bytes
-        }
-        // Decode via existing decoder when payload shape matches
-        let snapshot = decoder.decodeTelemetryResponse(data)
-        // Merge: prefer decoded battery/range/lock/light if present
-        var merged = lastTelemetry
-        if snapshot.batteryPercent != nil { merged.batteryPercent = snapshot.batteryPercent }
-        if snapshot.rangeKm != nil { merged.rangeKm = snapshot.rangeKm }
-        if snapshot.lockStatus != nil { merged.lockStatus = snapshot.lockStatus }
-        if snapshot.lightStatus != nil { merged.lightStatus = snapshot.lightStatus }
-        if snapshot.unitRaw != nil { merged.unitRaw = snapshot.unitRaw }
-        merged.timestamp = Date()
-        merged.source = "ble-readonly"
-        lastTelemetry = merged
-        appendLog("RX \(characteristicUUID): \(data.count) bytes \(hex)")
+    private func appendRaw(_ label: String, _ data: Data) {
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(label): \(data.hexEncodedString())"
+        rawHexLog.append(line)
+        if rawHexLog.count > 200 { rawHexLog.removeFirst(rawHexLog.count - 200) }
     }
 
     private func matchesNAVEEAdvertisement(name: String?, advertisementData: [String: Any]) -> Bool {
@@ -99,6 +82,46 @@ public final class ReadOnlyBLEClient: NSObject, ObservableObject {
         }
         return false
     }
+
+    private func resetToZero(reason: String) {
+        pollTimer?.invalidate(); pollTimer = nil
+        didSendAuth = false
+        b002Characteristic = nil
+        batteryServicePercent = nil
+        lastB001Hex = "--"
+        lastB003Hex = "--"
+        lastTelemetry = .zero(source: "ble-disconnected")
+        lastDisconnectReason = reason
+    }
+
+    private func sendAllowedAuthAndPoll() {
+        guard let p = peripheral, let c = b002Characteristic else { return }
+        guard !didSendAuth else { return }
+        // ONLY cmd 02 auth frame
+        if let auth = NaveeAuth.buildAuthFrame() {
+            p.writeValue(auth, for: c, type: .withResponse)
+            appendLog("TX B002 cmd02 auth (\(auth.count) bytes)")
+            appendRaw("TX B002 cmd02", auth)
+            didSendAuth = true
+        }
+        // ONLY cmd 37 telemetry poll if required
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, let p = self.peripheral, let c = self.b002Characteristic else { return }
+            if let poll = NaveeAuth.buildTelemetryPollFrame() {
+                p.writeValue(poll, for: c, type: .withResponse)
+                self.appendLog("TX B002 cmd37 poll (\(poll.count) bytes)")
+                self.appendRaw("TX B002 cmd37", poll)
+            }
+        }
+        pollTimer?.invalidate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            guard let self, let p = self.peripheral, let c = self.b002Characteristic else { return }
+            if let poll = NaveeAuth.buildTelemetryPollFrame() {
+                p.writeValue(poll, for: c, type: .withResponse)
+                self.appendRaw("TX B002 cmd37", poll)
+            }
+        }
+    }
 }
 
 extension ReadOnlyBLEClient: CBCentralManagerDelegate {
@@ -108,24 +131,23 @@ extension ReadOnlyBLEClient: CBCentralManagerDelegate {
             appendLog("CBCentralManager poweredOn")
         case .poweredOff:
             state = .bluetoothUnavailable
-            appendLog("Bluetooth powered off")
+            resetToZero(reason: "Bluetooth powered off")
         case .unauthorized:
             state = .bluetoothUnavailable
-            appendLog("Bluetooth unauthorized")
+            resetToZero(reason: "Bluetooth unauthorized")
         case .unsupported:
             state = .bluetoothUnavailable
-            appendLog("Bluetooth unsupported")
+            resetToZero(reason: "Bluetooth unsupported")
         default:
             state = .bluetoothUnavailable
-            appendLog("CBCentralManager state: \(central.state.rawValue)")
+            resetToZero(reason: "Bluetooth state \(central.state.rawValue)")
         }
     }
 
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String : Any], rssi RSSI: NSNumber) {
         let name = peripheral.name ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
-        appendLog("Discovered \(name ?? "unknown") RSSI=\(RSSI)")
         guard matchesNAVEEAdvertisement(name: name, advertisementData: advertisementData) else { return }
-        appendLog("Matched NAVEE advertisement; connecting (read-only)...")
+        appendLog("Matched NAVEE; connecting...")
         central.stopScan()
         self.peripheral = peripheral
         self.peripheral?.delegate = self
@@ -135,24 +157,22 @@ extension ReadOnlyBLEClient: CBCentralManagerDelegate {
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         state = .discovering
-        appendLog("Connected (read-only). Discovering services (D0FF, 180F). Unauth may disconnect in ~4.5s.")
-        let uuids = [
-            CBUUID(string: NaveeProtocol.vendorServiceUUID),
-            CBUUID(string: NaveeProtocol.batteryServiceUUID)
-        ]
+        didSendAuth = false
+        appendLog("Connected. Discovering D0FF+180F (unauth may disconnect ~3-4.5s)")
+        let uuids = [CBUUID(string: NaveeProtocol.vendorServiceUUID), CBUUID(string: NaveeProtocol.batteryServiceUUID)]
         peripheral.discoverServices(uuids)
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         state = .disconnected
-        lastDisconnectReason = error?.localizedDescription ?? "Failed to connect"
-        appendLog("Fail to connect: \(lastDisconnectReason)")
+        resetToZero(reason: error?.localizedDescription ?? "Failed to connect")
+        appendLog("Fail connect: \(lastDisconnectReason)")
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         state = .disconnected
-        lastDisconnectReason = error?.localizedDescription ?? "Disconnected"
-        appendLog("Disconnected: \(lastDisconnectReason) (note: unauthenticated connections may drop in ~4.5s)")
+        resetToZero(reason: error?.localizedDescription ?? "Disconnected (unauth timeout ~3-4.5s?)")
+        appendLog("Disconnected: \(lastDisconnectReason)")
     }
 }
 
@@ -160,7 +180,6 @@ extension ReadOnlyBLEClient: CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         if let error { appendLog("Service discovery error: \(error.localizedDescription)"); return }
         for service in peripheral.services ?? [] {
-            appendLog("Service \(service.uuid.uuidString)")
             peripheral.discoverCharacteristics(nil, for: service)
         }
     }
@@ -173,44 +192,58 @@ extension ReadOnlyBLEClient: CBPeripheralDelegate {
         let batt = CBUUID(string: NaveeProtocol.batteryLevelUUID)
 
         for c in service.characteristics ?? [] {
-            appendLog("Char \(c.uuid.uuidString) props=\(c.properties.rawValue)")
-            // STRICT READ-ONLY: never write to B002 or any char.
             if c.uuid == b002 {
-                appendLog("Skipping B002 (write) - read-only enforced.")
+                b002Characteristic = c
+                appendLog("Found B002 (write) - ONLY cmd02/cmd37 allowed")
                 continue
             }
             if c.uuid == b001 || c.uuid == batt {
-                peripheral.readValue(for: c) // read immediately
-                appendLog("Read request sent to \(c.uuid.uuidString)")
+                peripheral.readValue(for: c)
             }
             if c.uuid == b003 || c.uuid == batt {
-                peripheral.setNotifyValue(true, for: c) // subscribe notifications
-                appendLog("Notify enabled for \(c.uuid.uuidString)")
+                peripheral.setNotifyValue(true, for: c)
             }
         }
-        // If we have at least discovered, mark connected
         if state == .discovering { state = .connectedReadOnly }
+        // After subscribing, send auth+poll (allowed writes only)
+        sendAllowedAuthAndPoll()
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         if let error { appendLog("Update error: \(error.localizedDescription)"); return }
         guard let data = characteristic.value else { return }
         let uuid = characteristic.uuid.uuidString.uppercased()
+        appendRaw("RX \(uuid)", data)
         if uuid.contains("2A19") {
-            // Battery Service 2A19: single byte percent
-            if let b = data.first {
-                batteryServicePercent = Int(b)
-            }
-            appendLog("BatteryService 2A19 raw=\(hexString(from: data))")
-        } else if uuid.contains("B001") {
-            handleIncomingVendorData(data, characteristicUUID: uuid)
-            lastB001Hex = hexString(from: data)
-        } else if uuid.contains("B003") {
-            handleIncomingVendorData(data, characteristicUUID: uuid)
-            lastB003Hex = hexString(from: data)
-        } else {
-            appendLog("RX unknown char \(uuid): \(hexString(from: data))")
+            if let b = data.first { batteryServicePercent = Int(b) }
+            var snap = lastTelemetry
+            snap.batteryPercent = data.first.map { Int($0) }
+            snap.timestamp = Date()
+            snap.source = "ble-2a19"
+            lastTelemetry = snap
+            return
         }
+        if uuid.contains("B001") {
+            lastB001Hex = data.hexEncodedString()
+        } else if uuid.contains("B003") {
+            lastB003Hex = data.hexEncodedString()
+        }
+        let decoded = decoder.decodeTelemetryResponse(data)
+        var merged = lastTelemetry
+        // Only apply confirmed parsed fields; unverified remain 0
+        merged.batteryPercent = decoded.batteryPercent ?? merged.batteryPercent
+        merged.rangeKm = decoded.rangeKm ?? merged.rangeKm
+        merged.lockStatus = decoded.lockStatus
+        merged.lightStatus = decoded.lightStatus
+        merged.unitRaw = decoded.unitRaw
+        merged.timestamp = Date()
+        merged.source = "ble-b003"
+        // speed/odo/trip/total remain 0 unless confirmed - decoder returns 0/nil for unverified
+        merged.speedKmh = decoded.speedKmh ?? merged.speedKmh
+        merged.odoKm = decoded.odoKm ?? merged.odoKm
+        merged.tripKm = decoded.tripKm ?? merged.tripKm
+        merged.totalMileageKm = decoded.totalMileageKm ?? merged.totalMileageKm
+        lastTelemetry = merged
     }
 }
 #endif

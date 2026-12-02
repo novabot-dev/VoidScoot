@@ -47,9 +47,34 @@ final class NaveeCoreTests: XCTestCase {
         let provider = MockTelemetryProvider()
         provider.start()
         let state = provider.currentState
-        XCTAssertNotNil(state.telemetry.batteryPercent)
+        XCTAssertEqual(state.telemetry.batteryPercent, 0)
+        XCTAssertEqual(state.telemetry.speedKmh, 0)
         XCTAssertEqual(state.estimates.count, 3)
         provider.stop()
+    }
+
+    func testNaveeAuthValidateHexAndFrame() {
+        // validateHex: XOR all bytes, then ~xor, hex even length
+        let bytes = Data([0x55, 0x02, 0x01, 0x00])
+        let chk = NaveeAuth.validateHex(bytes)
+        var xor: UInt8 = 0
+        for b in bytes { xor ^= b }
+        let expected = NaveeAuth.getHexByDecimal(Int(~xor))
+        XCTAssertEqual(chk, expected)
+
+        let frame = NaveeAuth.buildFrame(cmd: "37", dataHex: "01")
+        XCTAssertNotNil(frame)
+        XCTAssertEqual(frame?.first, 0x55)
+        // checksum should validate: last byte(s) correspond to validateHex of prefix
+        if let frame {
+            let prefix = frame.dropLast((NaveeAuth.validateHex(frame.dropLast(0)) .count)/2) // not reliable; compute directly
+            let prefixLen = frame.count - 1 // checksum is 1 byte -> 2 hex chars usually
+            let prefixData = frame.prefix(prefixLen)
+            let chk2 = NaveeAuth.validateHex(Data(prefixData))
+            let fullHex = prefixData.map { String(format: "%02x", $0) }.joined() + chk2.lowercased()
+            let rebuilt = Data(hexString: fullHex)
+            XCTAssertEqual(rebuilt, frame)
+        }
     }
 }
 

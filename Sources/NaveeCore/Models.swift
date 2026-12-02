@@ -66,12 +66,12 @@ public struct WeatherInput: Codable, Equatable {
 
 public struct TelemetrySnapshot: Codable, Equatable {
     public var timestamp: Date
-    public var speedKmh: Double?          // CONFIRMED presence in app model (EbikeInfo.speed as double) - live source mapping UNKNOWN
-    public var batteryPercent: Int?       // CONFIRMED in DTBikeBleData parser (offset 0x22)
-    public var rangeKm: Double?           // CONFIRMED in DTBikeBleData parser (offset 0x2c)
-    public var odoKm: Double?             // CONFIRMED symbol in EbikeInfo.odo (double) - BLE mapping UNKNOWN
-    public var tripKm: Double?            // CONFIRMED symbol in EbikeInfo.trip (double) - BLE mapping UNKNOWN
-    public var totalMileageKm: Double?    // CONFIRMED symbol in DeviceSubPageInfo.totalMileage (long long) - unit/scaling UNKNOWN
+    public var speedKmh: Double?          // UNVERIFIED live BLE offset/scaling - default 0 until confirmed
+    public var batteryPercent: Int?       // CONFIRMED parser field (DTBleSDK 0x22) / 2A19
+    public var rangeKm: Double?           // CONFIRMED parser field (DTBleSDK 0x2c)
+    public var odoKm: Double?             // UNCONFIRMED offset/scaling
+    public var tripKm: Double?            // UNCONFIRMED offset/scaling
+    public var totalMileageKm: Double?    // UNCONFIRMED offset/scaling
     public var lockStatus: Int?           // CONFIRMED parser field
     public var lightStatus: Int?          // CONFIRMED parser field
     public var unitRaw: Int?              // CONFIRMED parser field
@@ -79,15 +79,15 @@ public struct TelemetrySnapshot: Codable, Equatable {
 
     public init(
         timestamp: Date = Date(),
-        speedKmh: Double? = nil,
-        batteryPercent: Int? = nil,
-        rangeKm: Double? = nil,
-        odoKm: Double? = nil,
-        tripKm: Double? = nil,
-        totalMileageKm: Double? = nil,
-        lockStatus: Int? = nil,
-        lightStatus: Int? = nil,
-        unitRaw: Int? = nil,
+        speedKmh: Double? = 0,
+        batteryPercent: Int? = 0,
+        rangeKm: Double? = 0,
+        odoKm: Double? = 0,
+        tripKm: Double? = 0,
+        totalMileageKm: Double? = 0,
+        lockStatus: Int? = 0,
+        lightStatus: Int? = 0,
+        unitRaw: Int? = 0,
         source: String = "unknown"
     ) {
         self.timestamp = timestamp
@@ -101,6 +101,10 @@ public struct TelemetrySnapshot: Codable, Equatable {
         self.lightStatus = lightStatus
         self.unitRaw = unitRaw
         self.source = source
+    }
+
+    public static func zero(source: String = "disconnected") -> TelemetrySnapshot {
+        .init(timestamp: Date(), speedKmh: 0, batteryPercent: 0, rangeKm: 0, odoKm: 0, tripKm: 0, totalMileageKm: 0, lockStatus: 0, lightStatus: 0, unitRaw: 0, source: source)
     }
 }
 
